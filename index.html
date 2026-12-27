@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10251f">
+<title>Savings Challenge</title>
+<script src="https://alcdn.msauth.net/browser/3.28.1/js/msal-browser.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#0b1714;--panel:#132720;--panel2:#1b342b;--line:#29483b;--gold:#e8c879;--mint:#a9d8bd;--muted:#a8b9af;--white:#f5f6ef;--red:#f0a5a5}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#1a382c 0,#0b1714 55%);color:var(--white);font:16px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:850px;margin:auto;padding:26px 16px 48px}.hero{text-align:center;padding:20px 8px 22px}.eyebrow{color:var(--mint);letter-spacing:.16em;text-transform:uppercase;font-size:11px;font-weight:700}.hero h1{font-family:Georgia,serif;font-weight:500;font-size:clamp(32px,7vw,48px);margin:9px 0;color:var(--gold)}.hero p{margin:0;color:var(--muted)}
+.panel{background:linear-gradient(145deg,#162d24,#102019);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0;box-shadow:0 12px 30px #0003}
+.auth{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.authinfo{min-width:180px}.authinfo strong{display:block}.status{color:var(--muted);font-size:13px;margin-top:4px}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 16px;font-weight:700}.primary{background:var(--gold);color:#17231d}.secondary{background:#284638;color:var(--white);border:1px solid #456553}.danger{background:transparent;border:1px solid #765050;color:var(--red)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.stat{background:#0e1e18;border:1px solid var(--line);border-radius:14px;padding:14px 10px;text-align:center}.stat span{display:block;color:var(--muted);font-size:12px}.stat strong{display:block;color:var(--gold);font-size:clamp(18px,4vw,25px);margin-top:5px;font-variant-numeric:tabular-nums}
+.progress{height:10px;background:#263c31;border-radius:99px;overflow:hidden;margin:16px 0 5px}.bar{height:100%;width:0;background:linear-gradient(90deg,#83c7a2,var(--gold));transition:width .2s}
+.grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.amount{padding:13px 3px;background:#20392e;border:1px solid #355443;color:var(--white);border-radius:11px;font-weight:650;font-size:14px;font-variant-numeric:tabular-nums}.amount.done{background:#d8c17e;color:#1b291f;border-color:#f0d994;text-decoration:line-through}.amount:focus-visible,button:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+.actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center}.hint{color:var(--muted);font-size:12px;line-height:1.5}.footer{text-align:center;color:var(--muted);font-size:12px;margin-top:20px}
+@media(min-width:600px){.grid{grid-template-columns:repeat(10,minmax(0,1fr))}.amount{font-size:12px;padding:12px 2px}}@media(max-width:380px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.stats{grid-template-columns:1fr}.stat{display:flex;justify-content:space-between;align-items:center}.stat strong{margin:0}}
+</style>
+</head>
+<body>
+<main>
+<header class="hero"><div class="eyebrow">Small steps • Big goals</div><h1>My Savings Challenge</h1><p>Tick an amount whenever you save it.</p></header>
+<section class="panel auth">
+ <div class="authinfo"><strong id="authTitle">Connect your OneDrive</strong><div class="status" id="status">Sign in with your personal Microsoft account to sync across devices.</div></div>
+ <div><button class="primary" id="signIn">Sign in with Microsoft</button><button class="secondary" id="signOut" hidden>Sign out</button></div>
+</section>
+<section class="panel">
+ <div class="stats">
+  <div class="stat"><span>Saved so far</span><strong id="saved">AED 0</strong></div>
+  <div class="stat"><span>Remaining</span><strong id="remaining">AED 101,000</strong></div>
+  <div class="stat"><span>Completed</span><strong id="completed">0 / 100</strong></div>
+ </div>
+ <div class="progress"><div class="bar" id="bar"></div></div>
+ <div class="hint" id="percent">0% of your goal</div>
+</section>
+<section class="panel">
+ <div class="actions" style="margin-bottom:14px"><strong>Choose your savings amounts</strong><span class="hint">AED 20 to AED 2,000</span></div>
+ <div class="grid" id="grid"></div>
+</section>
+<section class="panel actions">
+ <div class="hint">Your progress syncs to your OneDrive after you sign in. Use the same Hotmail account on both phones.</div>
+ <button class="danger" id="reset">Reset progress</button>
+</section>
+<div class="footer">Your challenge • AED 101,000 total goal</div>
+</main>
+<script>
+(() => {
+ const CLIENT_ID = "PASTE_YOUR_APPLICATION_CLIENT_ID_HERE";
+ const REDIRECT_URI = "https://rafimankadaa.github.io/savings-challenge/";
+ const AUTHORITY = "https://login.microsoftonline.com/consumers";
+ const SCOPES = ["Files.ReadWrite"];
+ const FILE_URL = "https://graph.microsoft.com/v1.0/me/drive/special/approot:/savings-challenge.json:/content";
+ const KEY = "savingsChallengeChecked";
+ const $ = id => document.getElementById(id);
+ let checked = new Set(JSON.parse(localStorage.getItem(KEY) || "[]"));
+ let msalApp, account, saveTimer;
+ const amounts = Array.from({length:100},(_,i)=>(i+1)*20);
+ const money = n => "AED " + n.toLocaleString("en-US");
+ function draw(){
+  $("grid").innerHTML = "";
+  amounts.forEach(n=>{
+   const b=document.createElement("button"); b.className="amount"+(checked.has(n)?" done":"");
+   b.textContent=money(n).replace("AED ",""); b.setAttribute("aria-pressed",checked.has(n)?"true":"false");
+   b.title=checked.has(n)?"Unmark AED "+n:"Mark AED "+n+" as saved";
+   b.onclick=()=>{checked.has(n)?checked.delete(n):checked.add(n);localStorage.setItem(KEY,JSON.stringify([...checked]));draw();scheduleSave();};
+   $("grid").appendChild(b);
+  });
+  const total=[...checked].reduce((a,b)=>a+b,0), count=checked.size, pct=total/101000*100;
+  $("saved").textContent=money(total);$("remaining").textContent=money(101000-total);
+  $("completed").textContent=count+" / 100";$("bar").style.width=pct+"%";
+  $("percent").textContent=pct.toFixed(1)+"% of your goal";
+ }
+ function status(s){$("status").textContent=s;}
+ async function token(){
+  const req={scopes:SCOPES,account};
+  try{return (await msalApp.acquireTokenSilent(req)).accessToken;}
+  catch(e){return (await msalApp.acquireTokenPopup(req)).accessToken;}
+ }
+ async function loadCloud(){
+  const access=await token();
+  const r=await fetch(FILE_URL,{headers:{Authorization:"Bearer "+access}});
+  if(r.status===404){status("Signed in. No cloud progress found yet; this device is ready to sync.");return;}
+  if(!r.ok)throw new Error("OneDrive read failed ("+r.status+").");
+  const data=await r.json();
+  if(Array.isArray(data.checked)){checked=new Set(data.checked.filter(n=>Number.isInteger(n)&&n>=20&&n<=2000&&n%20===0));localStorage.setItem(KEY,JSON.stringify([...checked]));draw();}
+  status("Connected to OneDrive. Your progress is up to date.");
+ }
+ async function saveCloud(){
+  if(!account)return;
+  try{
+   const access=await token();
+   const r=await fetch(FILE_URL,{method:"PUT",headers:{Authorization:"Bearer "+access,"Content-Type":"application/json"},body:JSON.stringify({checked:[...checked],updatedAt:new Date().toISOString()})});
+   if(!r.ok)throw new Error("OneDrive save failed ("+r.status+").");
+   status("Synced to OneDrive just now.");
+  }catch(e){status("Sync issue: "+e.message+" Your changes remain on this device.");}
+ }
+ function scheduleSave(){if(!account){status("Saved on this device. Sign in to sync with OneDrive.");return;}clearTimeout(saveTimer);status("Saving to OneDrive…");saveTimer=setTimeout(saveCloud,700);}
+ async function signIn(){
+  try{
+   if(CLIENT_ID.includes("PASTE_")){status("Setup needed: add your Application (client) ID to this file first.");return;}
+   await msalApp.initialize();
+   const result=await msalApp.loginPopup({scopes:SCOPES,authority:AUTHORITY});
+   account=result.account;msalApp.setActiveAccount(account);
+   $("authTitle").textContent=account.username;$("signIn").hidden=true;$("signOut").hidden=false;
+   status("Signed in. Loading your OneDrive progress…");
+   await loadCloud();
+  }catch(e){status("Sign-in or sync failed: "+(e.message||"Please try again."));}
+ }
+ $("signIn").onclick=signIn;
+ $("signOut").onclick=()=>{account=null;$("authTitle").textContent="Connect your OneDrive";$("signIn").hidden=false;$("signOut").hidden=true;status("Signed out. Your local copy remains on this device.");};
+ $("reset").onclick=()=>{if(confirm("Clear all 100 checked amounts? This will also update OneDrive if you are signed in.")){checked.clear();localStorage.setItem(KEY,"[]");draw();scheduleSave();}};
+ try{msalApp=new msal.PublicClientApplication({auth:{clientId:CLIENT_ID,authority:AUTHORITY,redirectUri:REDIRECT_URI},cache:{cacheLocation:"localStorage"}});}catch(e){status("Microsoft sign-in library could not start. Check your internet connection.");}
+ draw();
+})();
+</script>
+</body>
+</html>
